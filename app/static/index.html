@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Upload lab reports</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1rem; }
+    form { border: 2px dashed #bbb; border-radius: 8px; padding: 1.5rem; }
+    button { padding: .4rem 1.2rem; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { text-align: left; padding: .4rem; border-bottom: 1px solid #ddd; }
+    #results li.error { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Upload lab reports</h1>
+  <form id="form">
+    <input id="files" type="file" accept="application/pdf" multiple required>
+    <button id="submit">Upload</button>
+  </form>
+  <ul id="results"></ul>
+
+  <h2>Recent uploads</h2>
+  <p id="list-error"></p>
+  <table>
+    <thead><tr><th>File</th><th>Pages</th><th>Uploaded</th><th>Status</th></tr></thead>
+    <tbody id="reports"></tbody>
+  </table>
+
+  <section id="detail" hidden>
+    <h2 id="detail-title"></h2>
+    <ul id="issues"></ul>
+    <table>
+      <thead><tr><th>Test</th><th>Value</th><th>Unit</th><th>Reference</th><th>Flag</th><th>Page</th></tr></thead>
+      <tbody id="observations"></tbody>
+    </table>
+  </section>
+  <p><button type="button" id="refresh">Refresh</button></p>
+
+  <script>
+    const form = document.getElementById("form");
+    const input = document.getElementById("files");
+    const button = document.getElementById("submit");
+    const results = document.getElementById("results");
+
+    function addResult(text, isError) {
+      const item = document.createElement("li");
+      item.textContent = text;
+      if (isError) item.className = "error";
+      results.appendChild(item);
+    }
+
+    async function loadReports() {
+      const error = document.getElementById("list-error");
+      const response = await fetch("/reports");
+      if (!response.ok) {
+        error.textContent = "Could not load uploads. Check the server log.";
+        return;
+      }
+      error.textContent = "";
+      const rows = (await response.json()).map((report) => {
+        const row = document.createElement("tr");
+        const uploaded = new Date(report.uploaded_at).toLocaleString();
+        for (const value of [report.filename, report.pages, uploaded]) {
+          row.insertCell().textContent = value;
+        }
+        const status = row.insertCell();
+        if (report.status === "queued") {
+          status.textContent = "queued";
+        } else {
+          const view = document.createElement("button");
+          view.textContent = report.status;
+          view.addEventListener("click", () => showReport(report));
+          status.appendChild(view);
+        }
+        return row;
+      });
+      document.getElementById("reports").replaceChildren(...rows);
+    }
+
+    async function showReport(report) {
+      const response = await fetch(`/reports/${report.report_id}`);
+      if (!response.ok) return;
+      const result = await response.json();
+      document.getElementById("detail-title").textContent = report.filename;
+      document.getElementById("issues").replaceChildren(...result.issues.map((text) => {
+        const item = document.createElement("li");
+        item.textContent = text;
+        return item;
+      }));
+      document.getElementById("observations").replaceChildren(...result.observations.map((o) => {
+        const row = document.createElement("tr");
+        const flag = o.verified ? o.flag : `${o.flag} (unverified)`;
+        for (const value of [o.test_name, o.value, o.unit, o.reference_range, flag, o.page]) {
+          row.insertCell().textContent = value;
+        }
+        return row;
+      }));
+      document.getElementById("detail").hidden = false;
+    }
+
+    document.getElementById("refresh").addEventListener("click", loadReports);
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      results.replaceChildren();
+      for (const file of input.files) {
+        const body = new FormData();
+        body.append("file", file);
+        try {
+          const response = await fetch("/reports", { method: "POST", body });
+          const data = await response.json().catch(() => ({}));
+          if (response.ok) addResult(`${file.name}: ${data.status}`, false);
+          else addResult(`${file.name}: ${data.detail || "upload failed"}`, true);
+        } catch {
+          addResult(`${file.name}: could not reach the server`, true);
+        }
+      }
+      form.reset();
+      button.disabled = false;
+      loadReports();
+    });
+
+    loadReports();
+  </script>
+</body>
+</html>

@@ -1,73 +1,105 @@
 # rag-scratch
 
-FastAPI backend for uploading lab reports. Design: `docs/system-design.md`.
+A small RAG app. Upload PDFs, then ask questions and watch the answers stream in.
+FastAPI, Postgres with pgvector, and Sarvam models through the OpenAI SDK.
 
-The app has no user authentication yet. Run it on localhost only.
+There is no user authentication. Run it on localhost only.
 
-## Setup
+## Quick start
 
-```sh
-uv sync
-cp .env.example .env
-```
-
-Set `SARVAM_API_KEY` in `.env`.
-
-## Docker
-
-Runs the app and Postgres with pgvector. Set `SARVAM_API_KEY` in `.env` first.
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (running)
+and a Sarvam API key.
 
 ```sh
-brew install colima docker docker-compose   # first time only
-colima start                                # again after a reboot
+cp .env.example .env        # then set SARVAM_API_KEY
 docker compose up -d --build
 ```
 
-Chat page: http://127.0.0.1:8000/chat
-
-`docker compose down` stops it and keeps the data. `docker compose down -v` also
-deletes the database and uploads.
-
-To run the app outside Docker, start only the database with
-`docker compose up -d db`, then follow the steps below.
-
-## Run
+Open http://127.0.0.1:8000/chat and upload a PDF. API docs are at `/docs`.
 
 ```sh
+docker compose logs -f app   # watch logs
+docker compose up -d --build # apply code changes
+docker compose down          # stop, keeping data
+docker compose down -v       # stop and delete the database and uploads
+```
+
+## Logs and settings
+
+The logs show each upload and question step by step, with counts, timings and the
+distance of each chunk found (lower is closer). Set these in `.env`, then run
+`docker compose up -d`:
+
+| Setting | Default | Effect |
+|---|---|---|
+| `LOG_LEVEL` | `INFO` | `DEBUG` adds the start of each chunk, which puts document text in the logs |
+| `LOG_SQL` | `false` | `true` prints every SQL statement, with values hidden |
+| `SARVAM_CHAT_REASONING` | `none` | `low` turns reasoning on for chat answers. Long answers may then be cut off |
+
+## How it works
+
+```
+Upload: PDF -> text (pdfplumber) -> chunks -> embeddings -> Postgres
+Ask:    question -> embedding -> closest chunks -> chat model -> streamed answer
+```
+
+| Part | Used |
+|---|---|
+| Embeddings | `embeddinggemma-2` (768 numbers per chunk) |
+| Answers | `sarvam-105b` |
+| Vector search | pgvector, cosine distance |
+
+Tick documents on the chat page to search or compare only those.
+
+The text of your PDFs and your questions is sent to Sarvam. Do not upload documents
+you are not allowed to share with it.
+
+## Limits
+
+- Scanned PDFs are not supported.
+- Chunking works best on resumes with `Experience`-style headings and bullets. Other
+  long text is split by size.
+- Questions such as "my last upload" are not understood. Tick the documents instead.
+- Switching the embedding model means uploading documents again.
+
+## Develop without rebuilding
+
+Needs [uv](https://docs.astral.sh/uv/). Run the database in Docker and the app on
+your machine:
+
+```sh
+uv sync
+docker compose up -d db
+docker compose stop app      # frees port 8000
 uv run fastapi dev
 ```
 
-Upload page: http://127.0.0.1:8000, docs: http://127.0.0.1:8000/docs
-
-Reports are saved in `data/reports/` and results in `data/results/`. Extraction runs
-in the background of the API process. If the server stops while a report is `queued`,
-upload the file again. A `failed` report can be retried the same way.
-
-Make a synthetic report to upload: `uv run python -m scripts.make_sample`.
-
-Extraction sends the page text to Sarvam. Do not upload real patient reports until
-Sarvam's data terms are agreed (see `docs/system-design.md`). Scanned pages are not
-read yet and are marked `needs_review`.
-
-## Ask about a PDF
-
-Put a PDF at `data/resume.pdf`, set `SARVAM_API_KEY`, then:
+Test and lint:
 
 ```sh
-uv run python -m scripts.ask
-```
-
-The PDF is read and embedded once, then you can ask questions until you type `exit`.
-Each question is answered on its own, without the earlier ones. Add `--sources` to see
-the excerpts used.
-
-This sends the PDF's text to Sarvam, for embeddings (`embeddinggemma-2`) and for
-the answer (`sarvam-105b`). Chunking expects a resume with `–` bullets.
-
-## Test and lint
-
-```sh
-uv run pytest
+uv run pytest        # database tests are skipped if Postgres is not running
 uv run ruff check .
 uv run ruff format .
 ```
+
+## Command line
+
+Ask about one PDF without the database:
+
+```sh
+uv run python -m scripts.ask --file path/to/file.pdf
+```
+
+The default file is `data/resume.pdf`. Add `--sources` to see the excerpts used. Each
+question is answered on its own.
+
+## Lab report extraction
+
+The page at http://127.0.0.1:8000 is a separate feature. It reads test results from
+lab report PDFs and checks them against the page text.
+
+```sh
+uv run python -m scripts.make_sample   # writes a made-up report to upload
+```
+
+Do not upload real patient reports until Sarvam's data terms are agreed.

@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from app.api.router import api_router
 from app.core.config import settings
 from app.core.db import init_db
+from app.core.logs import setup_logging
 
 STATIC = Path(__file__).parent / "static"
 INDEX = STATIC / "index.html"
@@ -15,6 +16,7 @@ INDEX = STATIC / "index.html"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    setup_logging()
     init_db()  # fails at startup if Postgres is not running
     yield
 

@@ -24,7 +24,8 @@ from sqlalchemy.orm import (
 
 from app.core.config import settings
 
-engine = create_engine(settings.database_url, pool_pre_ping=True)
+# Values are hidden, so document text and vectors stay out of logs and errors.
+engine = create_engine(settings.database_url, pool_pre_ping=True, hide_parameters=True)
 
 # There is no login yet, so every document belongs to this one user.
 LOCAL_EMAIL = "local@localhost"

@@ -1,4 +1,4 @@
-"""Answer questions about one PDF: chunk it, find the closest chunks, ask the model."""
+"""The RAG steps: chunk a PDF, embed text, and ask the chat model."""
 
 from collections.abc import Iterator
 
@@ -82,8 +82,12 @@ def embed(texts: list[str]) -> list[list[float]]:
     return [item.embedding for item in response.data]
 
 
+# EmbeddingGemma needs a prefix saying what each text is; the API does not add it.
+def embed_documents(texts: list[str], title: str = "none") -> list[list[float]]:
+    return embed([f"title: {title} | text: {text}" for text in texts])
+
+
 def embed_question(question: str) -> list[float]:
-    # EmbeddingGemma needs these prefixes; the API does not add them.
     return embed([f"task: search result | query: {question}"])[0]
 
 
@@ -92,8 +96,7 @@ class Index:
 
     def __init__(self, chunks: list[str]) -> None:
         self.chunks = chunks
-        # EmbeddingGemma needs these prefixes; the API does not add them.
-        self.vectors = embed([f"title: none | text: {text}" for text in chunks])
+        self.vectors = embed_documents(chunks)
 
     def search(self, question: str, top_k: int = 5) -> list[str]:
         query = embed_question(question)
@@ -115,12 +118,18 @@ def _messages(question: str, excerpts: list[str], history: list[dict]) -> list[d
     ]
 
 
-def answer(question: str, excerpts: list[str]) -> str:
-    response = client().chat.completions.create(
+def _complete(messages: list[dict], **options):
+    return client().chat.completions.create(
         model=settings.sarvam_model,
         max_tokens=settings.sarvam_max_tokens,
-        messages=_messages(question, excerpts, []),
+        extra_body={"reasoning_effort": settings.sarvam_chat_reasoning},
+        messages=messages,
+        **options,
     )
+
+
+def answer(question: str, excerpts: list[str]) -> str:
+    response = _complete(_messages(question, excerpts, []))
     return response.choices[0].message.content or "The model returned no answer."
 
 
@@ -128,14 +137,8 @@ def stream_answer(
     question: str, excerpts: list[str], history: list[dict]
 ) -> Iterator[str]:
     """Yield the answer piece by piece as the model writes it."""
-    stream = client().chat.completions.create(
-        model=settings.sarvam_model,
-        max_tokens=settings.sarvam_max_tokens,
-        messages=_messages(question, excerpts, history),
-        stream=True,
-    )
     finish = None
-    for part in stream:
+    for part in _complete(_messages(question, excerpts, history), stream=True):
         if not part.choices:
             continue
         finish = part.choices[0].finish_reason or finish

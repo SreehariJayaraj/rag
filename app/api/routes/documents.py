@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
@@ -88,11 +89,19 @@ def ask(
     """Stream the answer as one JSON object per line."""
     # A follow-up such as "and before that?" needs the last question to search well.
     previous = [turn.content for turn in body.history if turn.role == "user"][-1:]
+    log.info(
+        "Question: %d chars, %d earlier turn(s), documents %s",
+        len(body.question),
+        len(body.history),
+        body.document_ids or "all",
+    )
+    started = time.perf_counter()
     try:
         vector = rag.embed_question("\n".join([*previous, body.question]))
     except OpenAIError as error:
         log.exception("Embedding failed")
         raise HTTPException(502, "Could not reach Sarvam. Try again.") from error
+    log.info("Question embedded in %.1fs", time.perf_counter() - started)
     sources = documents.search(session, user_id, vector, body.document_ids)
     history = [turn.model_dump() for turn in body.history[-6:]]
 
@@ -106,11 +115,23 @@ def ask(
             f"{source['text']}"
             for source in sources
         ]
+        log.info("Asking %s with %d excerpt(s)", settings.sarvam_model, len(excerpts))
+        called = time.perf_counter()
+        length = 0
         try:
             for token in rag.stream_answer(body.question, excerpts, history):
+                if not length:
+                    waited = time.perf_counter() - called
+                    log.info("First text after %.1fs", waited)
+                length += len(token)
                 yield _line("token", token)
-        except (OpenAIError, rag.Truncated):
+            took = time.perf_counter() - called
+            log.info("Answer done: %d chars in %.1fs", length, took)
+        except rag.Truncated as error:
+            log.warning("Answer cut off after %d chars: %s", length, error)
+            yield _line("error", "The answer got too long. Ask something narrower.")
+        except OpenAIError:
             log.exception("Answer failed")
-            yield _line("error", "The answer was cut off. Try again.")
+            yield _line("error", "Could not reach Sarvam. Try again.")
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")

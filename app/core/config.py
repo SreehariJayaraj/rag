@@ -11,6 +11,9 @@ class Settings(BaseSettings):
 
     app_name: str = "rag-scratch"
     debug: bool = False
+    # DEBUG also logs previews of chunk text.
+    log_level: str = "INFO"
+    log_sql: bool = False
 
     data_dir: Path = Path("data")
     database_url: str = "postgresql+psycopg://rag:rag@127.0.0.1:5433/rag"
@@ -21,6 +24,9 @@ class Settings(BaseSettings):
     sarvam_embedding_model: str = "embeddinggemma-2"
     # 4096 is the output limit on Sarvam's lowest plan, reasoning tokens included.
     sarvam_max_tokens: int = 4096
+    # For chat answers: "none" turns reasoning off, so it cannot use up the token
+    # limit. Sarvam's docs say null does this, but in testing it did not.
+    sarvam_chat_reasoning: str = "none"
     max_upload_mb: int = 20
     max_pages: int = 30
 
